@@ -123,7 +123,7 @@ def Concl.members : Concl → List Atom
   | .items a l => l.map a.app
   | _ => []
 
-/-- "מותר" ו"יצא" נסוגים מפני איסור ופסול שבאים מצד אחר, ו"חייב" מפני פטור שבא מצד אחר. -/
+/-- "מותר" ו"יצא" נסוגים מפני איסור ופסול שבאים מצד אחר, ו"חייב" מפני פטור או איסור שבאים מצד אחר. -/
 def Concl.yields : Concl → Option Nat
   | .st .valid _ | .st .may _ | .st .optional _ => some 0
   | .st .must _ | .st .should _ => some 3
