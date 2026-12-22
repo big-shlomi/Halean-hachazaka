@@ -131,10 +131,10 @@ def yieldsTo (r r' : Rule) : Bool :=
   | some a, some b => Nat.ble b a && Nat.beq r'.lo 0
   | _, _ => false
 
-/-- `r'` דוחה את `r`: או שהוא חריג מפורש לו, או ש־`r` נסוג מפניו ואינו חריג מפורש לו. -/
+/-- `r'` דוחה את `r`: שניהם מדברים על אותו משתנה, ו־`r'` הוא חריג מפורש ל־`r`, או ש־`r` נסוג מפניו ואינו חריג מפורש לו. -/
 def defeats (r' r : Rule) : Bool :=
-  r'.over.any (Nat.beq r.ref) ||
-    (Nat.beq r'.key r.key && yieldsTo r r' && !(r.over.any (Nat.beq r'.ref)))
+  Nat.beq r'.key r.key &&
+    (r'.over.any (Nat.beq r.ref) || (yieldsTo r r' && !(r.over.any (Nat.beq r'.ref))))
 
 /-- הכלל חל במצב `s`: תנאיו מתקיימים, ושום כלל שדוחה אותו אינו חל שם. -/
 def Active (R : List Rule) (s : Situation) (r : Rule) : Prop :=
@@ -216,20 +216,48 @@ theorem pairsOk_sound {R : List Rule} (h : pairsOk R = true) :
         · exact .inr (.inr (.inr (.inl h)))
       · exact ih hrs r₁ h₁' r₂ h₂' hk
 
-/-- כדי שהבדיקה תהיה מהירה, מחלקים את הכללים לדליים לפי המשתנה, ובודקים כל דלי לחוד. -/
-def bucketsOk (n : Nat) (R : List Rule) : Bool :=
-  !(Nat.beq n 0) && (List.range n).all fun b => pairsOk (R.filter fun r => Nat.beq (r.key % n) b)
+/-- רשימה של שישה כללים לכל היותר. -/
+def small : List Rule → Bool
+  | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | [_, _, _, _, _] | [_, _, _, _, _, _] => true
+  | _ => false
 
-theorem bucketsOk_sound {n : Nat} {R : List Rule} (h : bucketsOk n R = true) :
+/-- אותה בדיקה, מהירה יותר: מפצלים את הרשימה שוב ושוב לפי הסיביות של המשתנה, ובודקים זוגות רק ברשימות קטנות.
+שני כללים על אותו משתנה נופלים תמיד באותו צד, ולכן שום זוג שיכול לסתור אינו נשמט (`splitOk_sound`). -/
+def splitOk : Nat → Nat → List Rule → Bool
+  | 0, _, l => pairsOk l
+  | d + 1, p, l =>
+    match small l with
+    | true => pairsOk l
+    | false => splitOk d (p * 2) (l.filter fun r => Nat.beq (r.key / p % 2) 0) &&
+               splitOk d (p * 2) (l.filter fun r => !(Nat.beq (r.key / p % 2) 0))
+
+theorem splitOk_sound {d p : Nat} {R : List Rule} (h : splitOk d p R = true) :
     ∀ r₁ ∈ R, ∀ r₂ ∈ R, PairOk r₁ r₂ := by
-  simp only [bucketsOk, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨hn, hall⟩ := h
-  have hn : 0 < n := Nat.pos_of_ne_zero (by rintro rfl; simp at hn)
+  induction d generalizing p R with
+  | zero => exact pairsOk_sound h
+  | succ d ih =>
+    unfold splitOk at h
+    split at h
+    · exact pairsOk_sound h
+    · simp only [Bool.and_eq_true] at h
+      intro r₁ h₁ r₂ h₂ hk
+      cases hb : Nat.beq (r₁.key / p % 2) 0 with
+      | true =>
+        exact ih h.1 r₁ (by simp [List.mem_filter, h₁, hb]) r₂ (by simp [List.mem_filter, h₂, ← hk, hb]) hk
+      | false =>
+        exact ih h.2 r₁ (by simp [List.mem_filter, h₁, hb]) r₂ (by simp [List.mem_filter, h₂, ← hk, hb]) hk
+
+/-- הכללים שמשתנם נופל במנה `b` מתוך `n`. כל מנה נבדקת במשפט נפרד, כדי לחסוך בזיכרון. -/
+def chunk (n b : Nat) (R : List Rule) : List Rule :=
+  R.filter fun r => Nat.beq (r.key / 8 % n) b
+
+theorem chunks_sound {n d p : Nat} {R : List Rule} (hn : 0 < n)
+    (h : ∀ b, b < n → splitOk d p (chunk n b R) = true) : ∀ r₁ ∈ R, ∀ r₂ ∈ R, PairOk r₁ r₂ := by
   intro r₁ h₁ r₂ h₂ hk
-  have hb := hall (r₁.key % n) (List.mem_range.mpr (Nat.mod_lt _ hn))
-  refine pairsOk_sound hb r₁ ?_ r₂ ?_ hk
-  · simp [List.mem_filter, h₁]
-  · simp [List.mem_filter, h₂, hk]
+  have hb := h (r₁.key / 8 % n) (Nat.mod_lt _ hn)
+  refine splitOk_sound hb r₁ ?_ r₂ ?_ hk
+  · simp [chunk, List.mem_filter, h₁]
+  · simp [chunk, List.mem_filter, h₂, hk]
 
 /-! ## משפט העקביות -/
 
@@ -277,8 +305,13 @@ theorem consistent_of_pairs {R : List Rule} (h : ∀ r₁ ∈ R, ∀ r₂ ∈ R,
   · exact absurd ha.1 (ha'.2 r hr h)
 
 /-- הבדיקה המכנית מוכיחה עקביות. -/
-theorem consistent_of_check {n : Nat} {R : List Rule} (h : bucketsOk n R = true) : Consistent R :=
-  consistent_of_pairs (bucketsOk_sound h)
+theorem consistent_of_check {d p : Nat} {R : List Rule} (h : splitOk d p R = true) : Consistent R :=
+  consistent_of_pairs (splitOk_sound h)
+
+/-- אותו דבר, כשכל מנה נבדקה לחוד. -/
+theorem consistent_of_chunks {n d p : Nat} {R : List Rule} (hn : 0 < n)
+    (h : ∀ b, b < n → splitOk d p (chunk n b R) = true) : Consistent R :=
+  consistent_of_pairs (chunks_sound hn h)
 
 /-! ## הכללים אינם ריקים -/
 
