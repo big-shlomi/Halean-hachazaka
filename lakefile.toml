@@ -1,0 +1,5 @@
+name = "ahava"
+defaultTargets = ["Ahava"]
+
+[[lean_lib]]
+name = "Ahava"
